@@ -1,6 +1,6 @@
 ### Hi there! <img src="https://emojis.slackmojis.com/emojis/images/1536351075/4594/blob-wave.gif" width="30"/>
 
-I’m Parag, a Computer Engineering student based in Thane, India.
+I’m [Parag](https://github.com/parag8487), a Computer Engineering student based in Thane, India.
 
 I enjoy building practical solutions — from full-stack apps to DevOps pipelines — and I’m currently diving deep into **cloud, automation, and SRE practices**.  
 
