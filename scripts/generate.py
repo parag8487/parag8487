@@ -198,6 +198,30 @@ def prompt(x, y, cmd, size=12):
 
 BLINK = ".cur{animation:blink 1.1s steps(1) infinite}@keyframes blink{50%{opacity:0}}"
 
+# Page-load reveal: content settles in from the top like dust. Four drift
+# directions (d0-d3) are mixed so neighbouring pieces arrive slightly apart.
+# Plays once per load; visitors who ask for reduced motion see it static.
+DUST = (
+    ".d0,.d1,.d2,.d3{animation:.9s cubic-bezier(.16,.84,.3,1) both}"
+    ".rise{animation:rise .7s cubic-bezier(.16,.84,.3,1) both}"
+    ".d0{animation-name:d0}.d1{animation-name:d1}.d2{animation-name:d2}.d3{animation-name:d3}"
+    "@keyframes d0{0%{opacity:0;transform:translate(-4px,-11px)}55%{opacity:.8}100%{opacity:1;transform:none}}"
+    "@keyframes d1{0%{opacity:0;transform:translate(3px,-8px)}55%{opacity:.8}100%{opacity:1;transform:none}}"
+    "@keyframes d2{0%{opacity:0;transform:translate(-1px,-14px)}55%{opacity:.8}100%{opacity:1;transform:none}}"
+    "@keyframes d3{0%{opacity:0;transform:translate(5px,-6px)}55%{opacity:.8}100%{opacity:1;transform:none}}"
+    "@keyframes rise{0%{opacity:0;transform:translateY(-6px)}100%{opacity:1;transform:none}}"
+    "@media (prefers-reduced-motion:reduce){.d0,.d1,.d2,.d3,.rise{animation:none}}"
+)
+
+
+def reveal(el: str, ms: float, cls: str = "rise") -> str:
+    return f'<g class="{cls}" style="animation-delay:{ms:.0f}ms">{el}</g>'
+
+
+def drift(i: int, j: int) -> int:
+    """Deterministic pseudo-random drift group (0-3), so daily rebuilds don't churn."""
+    return (i * 7919 + j * 104729 + (i * j) % 13) % 4
+
 
 # ---------------------------------------------------------------- contributions
 def contributions_svg(cal: dict) -> str:
@@ -223,20 +247,22 @@ def contributions_svg(cal: dict) -> str:
         for d in week["contributionDays"]:
             wd = (dt.date.fromisoformat(d["date"]).weekday() + 1) % 7  # Sunday = 0
             n = d["contributionCount"]
-            out.append(f'<rect x="{x}" y="{top + wd * step}" width="{cell}" height="{cell}" rx="2" '
-                       f'fill="{LEVELS[level(n)]}"><title>{n} on {d["date"]}</title></rect>')
+            delay = 150 + wd * 120 + wi * 5 + drift(wi, wd) * 45
+            out.append(f'<rect class="d{drift(wi, wd)}" style="animation-delay:{delay}ms" x="{x}" y="{top + wd * step}" '
+                       f'width="{cell}" height="{cell}" rx="2" fill="{LEVELS[level(n)]}"><title>{n} on {d["date"]}</title></rect>')
     for row, name in ((1, "Mon"), (3, "Wed"), (5, "Fri")):
         out.append(t(left - 8, top + row * step + 9, name, 10, MUTED, anchor="end"))
     foot = top + 7 * step + 24
     total = f"{cal['totalContributions']:,}"
-    out.append(t(left, foot, total, 12, ARCH_LT, 700)
-               + t(left + (len(total) + 1) * 12 * CW, foot, "contributions in the last year", 12, SOFT))
+    legend = (t(left, foot, total, 12, ARCH_LT, 700)
+              + t(left + (len(total) + 1) * 12 * CW, foot, "contributions in the last year", 12, SOFT))
     lx = left + grid_w - 5 * step - 34
-    out.append(t(lx - 6, foot, "Less", 10, MUTED, anchor="end"))
+    legend += t(lx - 6, foot, "Less", 10, MUTED, anchor="end")
     for i, c in enumerate(LEVELS):
-        out.append(f'<rect x="{lx + i * step}" y="{foot - 10}" width="{cell}" height="{cell}" rx="2" fill="{c}"/>')
-    out.append(t(lx + 5 * step + 2, foot, "More", 10, MUTED))
-    return window(W, foot + 22, f"{USER}@norti:~/contributions", "\n".join(out))
+        legend += f'<rect x="{lx + i * step}" y="{foot - 10}" width="{cell}" height="{cell}" rx="2" fill="{c}"/>'
+    legend += t(lx + 5 * step + 2, foot, "More", 10, MUTED)
+    out.append(reveal(legend, 1350))
+    return window(W, foot + 22, f"{USER}@norti:~/contributions", "\n".join(out), css=DUST)
 
 
 # ---------------------------------------------------------------- neofetch
@@ -257,10 +283,18 @@ def portrait(x, y, w, h) -> str:
     defs = "".join(f'<path id="{ids[ch]}" d="{font["glyphs"][ch]}"/>' for ch in ids)
     out = []
     for j, (line, colors) in enumerate(zip(art["chars"], art["colors"])):
-        uses = "".join(f'<use href="#{ids[ch]}" x="{i * step:.0f}" fill="#{colors[i * 6:i * 6 + 6]}"/>'
-                       for i, ch in enumerate(line) if ch in ids)
-        out.append(f'<g transform="translate({ox:.1f} {oy + j * lh:.1f}) scale({k:.5f} {-k:.5f})">{uses}</g>')
+        groups = {0: [], 1: [], 2: [], 3: []}
+        for i, ch in enumerate(line):
+            if ch in ids:
+                groups[drift(i, j)].append(f'<use href="#{ids[ch]}" x="{i * step:.0f}" fill="#{colors[i * 6:i * 6 + 6]}"/>')
+        for b, uses in groups.items():
+            if uses:
+                inner = f'<g transform="translate({ox:.1f} {oy + j * lh:.1f}) scale({k:.5f} {-k:.5f})">{"".join(uses)}</g>'
+                out.append(reveal(inner, PORTRAIT_START + j * PORTRAIT_ROW_MS + b * 70, f"d{b}"))
     return f"<defs>{defs}</defs>" + "".join(out)
+
+
+PORTRAIT_START, PORTRAIT_ROW_MS = 120, 26
 
 
 def neofetch_svg(user: dict) -> str:
@@ -332,7 +366,11 @@ def neofetch_svg(user: dict) -> str:
     cmd = f"{USER}@norti ~ $ neofetch "
     out.append(prompt(22, H - 18, "neofetch", 11.5)
                + f'<rect class="cur" x="{22 + len(cmd) * 11.5 * CW:.1f}" y="{H - 28}" width="7" height="13" fill="{SOFT}"/>')
-    return window(W, H, f"{USER}@norti:~", "\n".join(out), css=BLINK)
+    pj = ASSETS / "portrait.json"
+    art_rows = json.loads(pj.read_text(encoding="utf-8"))["rows"] if pj.exists() else 0
+    done = PORTRAIT_START + art_rows * PORTRAIT_ROW_MS + 3 * 70 + 300
+    out = [out[0]] + [reveal(el, 300 + i * 70) for i, el in enumerate(out[1:-1])] + [reveal(out[-1], done)]
+    return window(W, H, f"{USER}@norti:~", "\n".join(out), css=BLINK + DUST)
 
 
 # ---------------------------------------------------------------- stack
@@ -357,21 +395,23 @@ def logo(name, x, y, size, icons):
 
 def stack_svg() -> str:
     icons = _icons()
-    out = [prompt(24, 66, "ls ~/stack")]
+    out = [reveal(prompt(24, 66, "ls ~/stack"), 100)]
     y, h = 88, 34
-    for key, items in STACK:
-        out.append(t(28, y + 22, key, 11.5, ARCH_LT, 700))
+    for r, (key, items) in enumerate(STACK):
+        row_ms = 250 + r * 150  # groups settle top to bottom
+        out.append(reveal(t(28, y + 22, key, 11.5, ARCH_LT, 700), row_ms))
         x = 130
-        for name in items:
+        for i, name in enumerate(items):
             w = 12 + 16 + 8 + len(name) * 11 * CW + 14
             if x + w > W - 22:  # wrap onto a second line within the same group
                 x, y = 130, y + 42
-            out.append(f'<rect x="{x + .5:.1f}" y="{y + .5}" width="{w:.1f}" height="{h}" rx="8" fill="{BAR}" stroke="{BORDER}"/>'
-                       + logo(name, x + 12, y + (h - 16) / 2, 16, icons)
-                       + t(x + 36, y + h / 2 + 4.5, name, 11, TEXT))
+            tile = (f'<rect x="{x + .5:.1f}" y="{y + .5}" width="{w:.1f}" height="{h}" rx="8" fill="{BAR}" stroke="{BORDER}"/>'
+                    + logo(name, x + 12, y + (h - 16) / 2, 16, icons)
+                    + t(x + 36, y + h / 2 + 4.5, name, 11, TEXT))
+            out.append(reveal(tile, row_ms + 80 + i * 55, f"d{drift(i, r)}"))
             x += w + 8
         y += 44
-    return window(W, y + 14, f"{USER}@norti:~/stack", "\n".join(out))
+    return window(W, y + 14, f"{USER}@norti:~/stack", "\n".join(out), css=DUST)
 
 
 def main() -> None:
